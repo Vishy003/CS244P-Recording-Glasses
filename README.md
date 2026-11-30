@@ -51,6 +51,48 @@ error, the code keeps the LED on and reports the error.
 Disconnect power before changing wiring. Do not use D8/D9/D10 for the IMU if
 using the Sense board's microSD interface.
 
+## Integrated firmware: recording to microSD + IMU telemetry
+
+Environment: `xiao_glasses` (`firmware-xiao/src/glasses.cpp`). This combines the
+button, LED, camera, IMU, and network firmware into one build:
+
+- **Recording:** press D2 to start and press again to stop. Video is saved to the
+  Sense board's microSD card as `/recordings/REC_00001.avi`, `REC_00002.avi`, …
+  (640×480 MJPEG, about 10 fps, no audio). Recording stops automatically after
+  10 minutes or when the card is nearly full. Without a working FAT32 microSD card,
+  recording is refused and the camera never starts.
+- **Safety rules unchanged:** the LED turns on before camera initialization and
+  goes off only after the camera has stopped and the file is closed. A camera fault
+  keeps the LED on and locks out restarts. The microphone is never initialized.
+- **Power loss:** the files are flushed every second. On the next boot, an
+  interrupted recording is repaired and kept up to its last complete frame.
+- **IMU reliability:** after 3 failed reads, or if the sensor resets into sleep
+  mode, the firmware frees the I2C bus (clocking out a stuck sensor) and detects
+  the IMU again. Both D4/D5 orientations are tried. If no IMU answers, a one-time
+  I2C scan is printed.
+- **Telemetry:** with Wi-Fi configured (`prepare_firmware.py --xiao`), IMU samples
+  go to the telemetry topic with `recording`, `imu_read_errors`, and `imu_recoveries`
+  fields. Recording events (`recording_started`, `recording_stopped`,
+  `recording_refused`, `recording_recovered`) go to the events topic. Networking
+  runs on the second CPU core, so a slow MQTT connection never pauses recording.
+
+```sh
+pio run -d firmware-xiao -e xiao_glasses -t upload --upload-port <your-port>
+pio device monitor --port <your-port> --baud 115200
+```
+
+Type `LS` and press Enter in the serial monitor to list recordings on the card.
+
+**Retrieving a recording:** power off the glasses, move the microSD card to a
+laptop card reader, and copy the `recordings` folder. Then check the files:
+
+```sh
+python3 scripts/check_recording.py <card>/recordings
+```
+
+The `.avi` files play in VLC. Under the consent plan, keep media only on the SD
+card or the access-controlled project server, and delete it after grading.
+
 ## Build and run firmware
 
 Install PlatformIO and use a USB data cable. Close other serial monitors before
