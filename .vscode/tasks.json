@@ -1,0 +1,23 @@
+{
+  // Terminal > Run Task... (or Ctrl+Shift+P, "Tasks: Run Task")
+  // Only one program can use the XIAO's port: stop the monitor (Ctrl+C) before uploading elsewhere.
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "XIAO: serial monitor",
+      "type": "shell",
+      "command": "${env:USERPROFILE}\\.platformio\\penv\\Scripts\\pio.exe",
+      "args": ["device", "monitor", "-d", "firmware-xiao", "-e", "xiao_glasses", "--baud", "115200"],
+      "problemMatcher": [],
+      "presentation": { "panel": "dedicated", "focus": true }
+    },
+    {
+      "label": "XIAO: upload glasses firmware + monitor",
+      "type": "shell",
+      "command": "${env:USERPROFILE}\\.platformio\\penv\\Scripts\\pio.exe",
+      "args": ["run", "-d", "firmware-xiao", "-e", "xiao_glasses", "-t", "upload", "-t", "monitor"],
+      "problemMatcher": [],
+      "presentation": { "panel": "dedicated", "focus": true }
+    }
+  ]
+}

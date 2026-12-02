@@ -53,6 +53,7 @@ volatile bool imuHealthy = false;
 volatile bool mqttUp = false;
 volatile uint32_t pendingUsbEpoch = 0; // set by loop(), applied by the network task
 volatile uint32_t droppedEvents = 0;
+volatile bool scanRequested = false; // "I2C" serial command
 
 struct EventMessage { char json[384]; };
 QueueHandle_t eventQueue;
@@ -642,6 +643,16 @@ void scanI2c() {
     if (Wire.endTransmission() == 0) { Serial.printf("I2C ACK at 0x%02X\n", address); ++found; }
   }
   if (!found) Serial.println("No I2C device answered: check IMU power (3V3/GND) and the SDA/SCL wires.");
+  // Wire test: with the XIAO pulling the lines DOWN weakly, a line still reads HIGH only
+  // if the IMU breakout's own pull-up resistor is connected to it through the jumper.
+  Wire.end();
+  for (int pin : {sdaPin, sclPin}) pinMode(pin, INPUT_PULLDOWN);
+  delay(5);
+  for (int pin : {sdaPin, sclPin})
+    Serial.printf("Wire test GPIO%d (%s): %s\n", pin, pin == 5 ? "D4" : "D5",
+                  digitalRead(pin) ? "HIGH - connected to a pulled-up IMU line"
+                                   : "LOW - no IMU pull-up seen: wire not connected (or breakout has no pull-ups)");
+  startBus();
 }
 
 void networkTask(void*) {
@@ -690,6 +701,7 @@ void networkTask(void*) {
   uint32_t lastSample = 0, lastProbe = 0, lastHealth = millis(), lastPrint = 0;
   for (;;) {
     serviceNetwork();
+    if (scanRequested) { scanRequested = false; if (!imuAddress) probeImu(); scanI2c(); }
     const uint32_t now = millis();
     if (!imuAddress && now - lastProbe >= 5000) { lastProbe = now; probeImu(); }
     if (now - lastHealth >= IMU_HEALTH_INTERVAL_MS) { lastHealth = now; checkImuHealth(); }
@@ -711,6 +723,7 @@ void networkTask(void*) {
 
 // ================================================================ USB commands (core 1)
 // "TIME <utc epoch>": bench clock sync for TLS (physical USB only).  "LS": list recordings.
+// "I2C": print SDA/SCL line levels and every address that answers.
 void serviceUsbCommands() {
   static char command[40];
   static size_t used = 0;
@@ -729,6 +742,8 @@ void serviceUsbCommands() {
       if (end != command + 5 && *end == '\0' && epoch >= 1700000000ULL && epoch < 4102444800ULL)
         pendingUsbEpoch = uint32_t(epoch);
       else Serial.println("Rejected invalid USB time command.");
+    } else if (!overflow && strcmp(command, "I2C") == 0) {
+      scanRequested = true;
     } else if (!overflow && strcmp(command, "LS") == 0) {
       if (capturing) Serial.println("LS: unavailable while recording.");
       else listRecordings();
