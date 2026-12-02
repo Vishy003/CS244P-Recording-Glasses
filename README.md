@@ -81,6 +81,24 @@ pio run -d firmware-xiao -e xiao_glasses -t upload --upload-port <your-port>
 pio device monitor --port <your-port> --baud 115200
 ```
 
+**Several Wi-Fi networks (home + phone hotspot):** list them in the ignored
+`.local/wifi.json`, then run `python scripts/prepare_firmware.py --xiao` and upload:
+
+```json
+{"networks": [{"ssid": "Home Wi-Fi", "password": "…", "mqtt_host": "192.168.0.18"},
+              {"ssid": "My Phone", "password": "…", "mqtt_host": ""}],
+ "server_mdns_name": "LAPTOP-NAME"}
+```
+
+The glasses join the strongest listed network in range and rescan every 20 s when
+disconnected. They try the network's `mqtt_host` first, then find the laptop by its
+Windows computer name over mDNS, so an empty `mqtt_host` works on a hotspot. The broker
+certificate is verified against the fixed name `group18-mqtt`, so a changed laptop IP
+needs no new firmware. **When the laptop changes network**, start Docker Desktop and run
+`python scripts/enable_private_lan.py` (no IP needed: it detects the current one).
+iPhone hotspots need **Maximize Compatibility** (2.4 GHz), and their names often use a
+curly apostrophe (’), which must match exactly.
+
 Type `LS` and press Enter in the serial monitor to list recordings on the card.
 Type `I2C` to rescan for the IMU and test the SDA/SCL wiring.
 

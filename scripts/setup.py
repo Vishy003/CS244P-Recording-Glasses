@@ -84,7 +84,7 @@ def main():
                 '-addext', 'keyUsage=critical,keyCertSign,cRLSign')
         openssl('req', '-newkey', 'rsa:3072', '-nodes', '-keyout', str(broker/'server.key'),
                 '-out', str(ca/'server.csr'), '-subj', '/CN=mosquitto')
-        (ca/'server.ext').write_text('subjectAltName=DNS:localhost,DNS:mosquitto,IP:127.0.0.1\n'
+        (ca/'server.ext').write_text('subjectAltName=DNS:localhost,DNS:mosquitto,DNS:group18-mqtt,IP:127.0.0.1\n'
                                     'extendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n')
         openssl('x509', '-req', '-in', str(ca/'server.csr'), '-CA', str(broker/'ca.crt'),
                 '-CAkey', str(ca/'ca.key'), '-CAcreateserial', '-out', str(broker/'server.crt'),

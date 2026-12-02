@@ -17,6 +17,7 @@
 #include <SPI.h>
 #include <Wire.h>
 #include <WiFi.h>
+#include <ESPmDNS.h>
 #include <WiFiClientSecure.h>
 #include <PubSubClient.h>
 #include <esp_system.h>
@@ -583,7 +584,63 @@ void checkImuHealth() {
 // ================================================================ network (core 0)
 WiFiClientSecure tls;
 PubSubClient mqtt(tls);
-bool networkEnabled = false, wifiReported = false;
+bool networkEnabled = false, wifiReported = false, mdnsStarted = false;
+int activeNetwork = -1; // index into WIFI_SSIDS of the network being joined
+
+// Scans, then joins the strongest saved network in range (home Wi-Fi or phone hotspot).
+void joinBestNetwork() {
+  WiFi.disconnect(false);
+  const int found = WiFi.scanNetworks();
+  int best = -1;
+  long bestRssi = -1000;
+  for (int n = 0; n < WIFI_COUNT; ++n) {
+    long rssi = -1000;
+    for (int i = 0; i < found; ++i)
+      if (WiFi.SSID(i) == WIFI_SSIDS[n] && WiFi.RSSI(i) > rssi) rssi = WiFi.RSSI(i);
+    if (rssi == -1000) { Serial.printf("Wi-Fi scan: '%s' not in range.\n", WIFI_SSIDS[n]); continue; }
+    Serial.printf("Wi-Fi scan: '%s' signal %ld dBm.%s\n", WIFI_SSIDS[n], rssi,
+                  rssi < -80 ? " Weak: check the U.FL antenna is attached." : "");
+    if (rssi > bestRssi) { bestRssi = rssi; best = n; }
+  }
+  WiFi.scanDelete();
+  if (best < 0) {
+    Serial.printf("No saved network in range (%d networks seen); rescanning in 20 s.\n", found);
+    return;
+  }
+  activeNetwork = best;
+  Serial.printf("Joining '%s'.\n", WIFI_SSIDS[best]);
+  WiFi.begin(WIFI_SSIDS[best], WIFI_PASSWORDS[best]);
+}
+
+// TLS to one candidate address, verifying the broker certificate by its fixed name,
+// so the laptop's IP can change between networks without a new certificate.
+bool connectTo(IPAddress ip, const char* how) {
+  if (ip == IPAddress(0, 0, 0, 0)) return false;
+  tls.stop();
+  if (!tls.connect(ip, 8883, MQTT_CERT_NAME, MQTT_CA, nullptr, nullptr)) {
+    Serial.printf("Server not reachable at %s (%s).\n", ip.toString().c_str(), how);
+    return false;
+  }
+  mqtt.setServer(ip, 8883); // PubSubClient reuses the open TLS connection
+  if (mqtt.connect(bootId, DEVICE_ID, MQTT_PASSWORD)) {
+    Serial.printf("MQTT server %s (%s).\n", ip.toString().c_str(), how);
+    return true;
+  }
+  tls.stop();
+  return false;
+}
+
+bool connectMqtt() {
+  IPAddress ip;
+  if (activeNetwork >= 0 && MQTT_HOSTS[activeNetwork][0] && ip.fromString(MQTT_HOSTS[activeNetwork]) &&
+      connectTo(ip, "saved address")) return true;
+  if (MQTT_SERVER_MDNS_NAME[0] && mdnsStarted) {
+    ip = MDNS.queryHost(MQTT_SERVER_MDNS_NAME, 2000);
+    if (ip == IPAddress(0, 0, 0, 0)) Serial.printf("Laptop '%s' not found by name on this network.\n", MQTT_SERVER_MDNS_NAME);
+    else if (connectTo(ip, "found by name")) return true;
+  }
+  return false;
+}
 
 // Streams the pending snapshot JPEG to MQTT; PubSubClient's small buffer is not used.
 void sendPendingSnapshot() {
@@ -638,7 +695,8 @@ void serviceNetwork() {
   if (WiFi.status() != WL_CONNECTED) {
     mqttUp = false;
     wifiReported = false;
-    if (millis() - lastWifiRetry >= 15000) { lastWifiRetry = millis(); WiFi.reconnect(); }
+    // Rescan and pick again, so leaving home Wi-Fi switches to the hotspot (and back).
+    if (millis() - lastWifiRetry >= 20000) { lastWifiRetry = millis(); joinBestNetwork(); }
     if (millis() - lastNetStatus > 10000) {
       Serial.printf("Wi-Fi pending; status=%d. Recording and IMU sampling continue.\n", WiFi.status());
       lastNetStatus = millis();
@@ -646,9 +704,12 @@ void serviceNetwork() {
     return;
   }
   if (!wifiReported) {
-    Serial.print("Wi-Fi connected; XIAO IP: ");
-    Serial.println(WiFi.localIP());
+    Serial.printf("Wi-Fi connected to '%s'; XIAO IP: %s\n", WiFi.SSID().c_str(), WiFi.localIP().toString().c_str());
     wifiReported = true;
+    if (!mdnsStarted) mdnsStarted = MDNS.begin("group18-glasses");
+    mqtt.disconnect(); // a new network means a new route to the laptop
+    tls.stop();
+    retryAt = 0;
   }
   if (time(nullptr) < 1700000000) {
     if (millis() - lastNetStatus > 10000) {
@@ -661,7 +722,7 @@ void serviceNetwork() {
     mqttUp = false;
     const uint32_t now = millis();
     if (int32_t(now - retryAt) < 0) return;
-    if (!mqtt.connect(bootId, DEVICE_ID, MQTT_PASSWORD)) {
+    if (!connectMqtt()) {
       Serial.printf("MQTT pending; state=%d; retry after %lu ms.\n", mqtt.state(), (unsigned long)backoffMs);
       retryAt = now + backoffMs;
       backoffMs = min(backoffMs * 2, uint32_t(60000));
@@ -727,7 +788,7 @@ void networkTask(void*) {
     scanI2c();
     Serial.println("No IMU found in either D4/D5 orientation; retrying every 5 s. No readings fabricated.");
   }
-  networkEnabled = WIFI_SSID[0] && WIFI_PASSWORD[0] && MQTT_HOST[0] && MQTT_PASSWORD[0] && MQTT_CA[0];
+  networkEnabled = WIFI_COUNT > 0 && MQTT_PASSWORD[0] && MQTT_CA[0];
   if (networkEnabled) {
     WiFi.persistent(false);
     WiFi.setHostname("group18-glasses");
@@ -741,24 +802,11 @@ void networkTask(void*) {
       }
     });
     WiFi.mode(WIFI_STA);
-    // One-time diagnostic: shows whether the 2.4 GHz network is visible and how strong it is.
-    const int found = WiFi.scanNetworks();
-    bool seen = false;
-    for (int i = 0; i < found; ++i) {
-      if (WiFi.SSID(i) != WIFI_SSID) continue;
-      seen = true;
-      Serial.printf("Wi-Fi scan: '%s' on channel %ld, signal %ld dBm, auth type %d.%s\n",
-                    WIFI_SSID, (long)WiFi.channel(i), (long)WiFi.RSSI(i), (int)WiFi.encryptionType(i),
-                    WiFi.RSSI(i) < -80 ? " Weak: check the U.FL antenna is attached." : "");
-    }
-    if (!seen) Serial.printf("Wi-Fi scan: '%s' not visible on 2.4 GHz (%d networks seen).\n", WIFI_SSID, found);
-    WiFi.scanDelete();
     WiFi.setSleep(false);
     WiFi.setAutoReconnect(true);
-    WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+    joinBestNetwork();
     configTime(0, 0, "pool.ntp.org", "time.google.com");
     tls.setCACert(MQTT_CA);
-    mqtt.setServer(MQTT_HOST, 8883);
     mqtt.setBufferSize(1536);
     mqtt.setSocketTimeout(3);
   } else {
