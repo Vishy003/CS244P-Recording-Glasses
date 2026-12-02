@@ -56,6 +56,32 @@ volatile uint32_t droppedEvents = 0;
 volatile bool scanRequested = false; // "I2C" serial command
 
 struct EventMessage { char json[384]; };
+
+// Snapshot: one preview JPEG per recording, copied into PSRAM by the camera loop and
+// sent by the network task over the existing MQTT/TLS connection. Only the newest
+// unsent snapshot is kept; it is a preview, not the recording.
+constexpr uint32_t SNAPSHOT_FRAME = 5;              // ~0.5 s in, after auto-exposure settles
+constexpr size_t MAX_SNAPSHOT_BYTES = 200 * 1024;   // broker max_packet_size is 256 KB
+const char* SNAPSHOT_TOPIC_PREFIX = "grp18/devices/group18-glasses-01/snapshots/";
+portMUX_TYPE snapshotLock = portMUX_INITIALIZER_UNLOCKED;
+uint8_t* snapshotBuf = nullptr;
+size_t snapshotLen = 0;
+char snapshotId[16] = "";
+char currentRecordingId[16] = "";
+
+void offerSnapshot(const uint8_t* jpeg, size_t len) {
+  if (len > MAX_SNAPSHOT_BYTES) return;
+  uint8_t* copy = static_cast<uint8_t*>(heap_caps_malloc(len, MALLOC_CAP_SPIRAM));
+  if (!copy) return;
+  memcpy(copy, jpeg, len);
+  portENTER_CRITICAL(&snapshotLock);
+  uint8_t* old = snapshotBuf;
+  snapshotBuf = copy;
+  snapshotLen = len;
+  strlcpy(snapshotId, currentRecordingId, sizeof(snapshotId));
+  portEXIT_CRITICAL(&snapshotLock);
+  free(old);
+}
 QueueHandle_t eventQueue;
 
 void isoTimestamp(char* out, size_t size) {
@@ -348,6 +374,7 @@ void startRecording() {
   char name[16];
   snprintf(name, sizeof(name), "REC_%05lu", (unsigned long)nextRecordingNumber());
   recordingId = name;
+  strlcpy(currentRecordingId, name, sizeof(currentRecordingId));
   aviPath = String(RECORDING_DIR) + "/" + name + ".avi";
   idxPath = String(RECORDING_DIR) + "/" + name + ".idx";
   aviFile = SD.open(aviPath, FILE_WRITE);
@@ -403,6 +430,7 @@ void captureFrame() {
   const uint8_t pad = 0;
   bool ok = aviFile.write(chunk, 8) == 8 && aviFile.write(frame->buf, len) == len;
   if (ok && (len & 1)) ok = aviFile.write(&pad, 1) == 1;
+  if (ok && frames == SNAPSHOT_FRAME) offerSnapshot(frame->buf, len);
   esp_camera_fb_return(frame);
   // The index entry is written only after its frame, so recovery never trusts missing data.
   if (ok) ok = idxFile.write(entry, 16) == 16;
@@ -556,6 +584,43 @@ void checkImuHealth() {
 WiFiClientSecure tls;
 PubSubClient mqtt(tls);
 bool networkEnabled = false, wifiReported = false;
+
+// Streams the pending snapshot JPEG to MQTT; PubSubClient's small buffer is not used.
+void sendPendingSnapshot() {
+  if (!mqtt.connected()) return;
+  portENTER_CRITICAL(&snapshotLock);
+  uint8_t* buf = snapshotBuf;
+  const size_t len = snapshotLen;
+  char id[16];
+  strlcpy(id, snapshotId, sizeof(id));
+  snapshotBuf = nullptr;
+  portEXIT_CRITICAL(&snapshotLock);
+  if (!buf) return;
+  char topic[96];
+  snprintf(topic, sizeof(topic), "%s%s", SNAPSHOT_TOPIC_PREFIX, id);
+  bool ok = mqtt.beginPublish(topic, len, false);
+  for (size_t sent = 0; ok && sent < len;) {
+    const size_t n = mqtt.write(buf + sent, min<size_t>(len - sent, 4096));
+    ok = n > 0;
+    sent += n;
+  }
+  ok = mqtt.endPublish() && ok;
+  if (ok) {
+    Serial.printf("Snapshot for %s sent (%u bytes).\n", id, (unsigned)len);
+    char details[96];
+    snprintf(details, sizeof(details), "\"recording_id\":\"%s\",\"bytes\":%u", id, (unsigned)len);
+    queueEvent("snapshot_sent", details);
+    free(buf);
+    return;
+  }
+  Serial.println("Snapshot send failed; will retry after MQTT reconnects.");
+  mqtt.disconnect(); // a partial publish leaves the stream unusable
+  portENTER_CRITICAL(&snapshotLock);
+  const bool slotFree = snapshotBuf == nullptr;
+  if (slotFree) { snapshotBuf = buf; snapshotLen = len; strlcpy(snapshotId, id, sizeof(snapshotId)); }
+  portEXIT_CRITICAL(&snapshotLock);
+  if (!slotFree) free(buf); // a newer snapshot replaced it
+}
 uint32_t retryAt = 0, backoffMs = 2000, lastWifiRetry = 0, lastNetStatus = 0, sequenceNumber = 0;
 
 void serviceNetwork() {
@@ -612,6 +677,7 @@ void serviceNetwork() {
     if (!mqtt.publish(EVENTS_TOPIC, m.json, false)) break; // keep it queued, retry later
     xQueueReceive(eventQueue, &m, 0);
   }
+  sendPendingSnapshot();
 }
 
 void publishSample(const float a[3], const float g[3]) {

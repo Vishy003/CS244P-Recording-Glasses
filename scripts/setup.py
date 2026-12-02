@@ -115,11 +115,13 @@ max_packet_size 262144
 topic write grp18/devices/group18-glasses-01/telemetry
 topic write grp18/devices/group18-glasses-01/events
 topic write grp18/devices/group18-glasses-01/acks
+topic write grp18/devices/group18-glasses-01/snapshots/#
 topic read grp18/devices/group18-glasses-01/commands
 
 user ingest
 topic read grp18/devices/+/telemetry
 topic read grp18/devices/+/events
+topic read grp18/devices/+/snapshots/#
 
 user operator
 topic write grp18/devices/group18-glasses-01/commands

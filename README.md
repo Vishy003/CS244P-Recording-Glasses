@@ -82,6 +82,16 @@ pio device monitor --port <your-port> --baud 115200
 ```
 
 Type `LS` and press Enter in the serial monitor to list recordings on the card.
+Type `I2C` to rescan for the IMU and test the SDA/SCL wiring.
+
+**Preview snapshots:** about half a second into each recording, the glasses send
+one JPEG frame over the same authenticated MQTT/TLS connection (topic
+`grp18/devices/group18-glasses-01/snapshots/<recording-id>`). The `snapshots`
+service saves it to the Git-ignored `.local/snapshots/` folder and serves the
+newest one on this laptop only at http://localhost:8090/latest.jpg. Grafana's
+"Latest recording snapshot" panel shows it (reload the page for a newer one).
+Recordings shorter than about half a second send no snapshot. Under the consent
+plan, delete `.local/snapshots/` after grading. The full video stays on the SD card.
 
 **Retrieving a recording:** power off the glasses, move the microSD card to a
 laptop card reader, and copy the `recordings` folder. Then check the files:
