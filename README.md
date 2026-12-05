@@ -4,7 +4,31 @@ Our recording-glasses prototype uses a Seeed XIAO ESP32S3
 Sense, an external IMU, a push button, and a red LED. Our local server runs
 Mosquitto, Telegraf, InfluxDB, and Grafana on a laptop.
 
-## What we have built and tested
+## Final project submission: use this branch
+
+The final Group 18 implementation is on **`feature/sd-video-integrated-firmware`**.
+Reviewers should clone this branch rather than `main` to obtain the integrated
+recording and telemetry firmware:
+
+```sh
+git clone --branch feature/sd-video-integrated-firmware --single-branch https://github.com/Vishy003/CS244P-Recording-Glasses.git
+cd CS244P-Recording-Glasses
+git branch --show-current
+```
+
+The last command should print `feature/sd-video-integrated-firmware`.
+The final device build is **`xiao_glasses`**, using
+`firmware-xiao/src/glasses.cpp`. It combines button-controlled MJPEG AVI
+recording to microSD, the activity LED, IMU telemetry over MQTT/TLS, and
+recording preview snapshots.
+
+Start with [Integrated firmware: recording to microSD + IMU telemetry](#integrated-firmware-recording-to-microsd--imu-telemetry)
+and [Start the local server](#start-the-local-server) for setup instructions.
+The individual IMU, LED, camera, and RAM-capture environments documented below
+are earlier component tests; they are not the final integrated build.
+Private credentials and captured media are not included in the repository.
+
+## Earlier component validation
 
 | Component | What our code does | What we have checked |
 | --- | --- | --- |
