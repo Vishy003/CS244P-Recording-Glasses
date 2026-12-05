@@ -56,6 +56,24 @@ services:
     logging:
       options: {max-size: "10m", max-file: "3"}
 
+  # Preview snapshots: one JPEG per recording, received over MQTT/TLS. Stored in the
+  # Git-ignored .local/snapshots folder; served to this laptop only (127.0.0.1).
+  # Consent plan: delete .local/snapshots after grading.
+  snapshots:
+    build: ./docker/snapshots
+    restart: unless-stopped
+    depends_on:
+      mosquitto: {condition: service_healthy}
+    ports:
+      - "127.0.0.1:8090:8090"
+    environment:
+      MQTT_INGEST_PASSWORD: ${MQTT_INGEST_PASSWORD}
+    volumes:
+      - ./.local/snapshots:/data
+      - ./.local/mosquitto/ca.crt:/ca.crt:ro
+    logging:
+      options: {max-size: "10m", max-file: "3"}
+
   grafana:
     image: grafana/grafana:12.1
     restart: unless-stopped

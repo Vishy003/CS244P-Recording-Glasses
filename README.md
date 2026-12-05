@@ -4,7 +4,31 @@ Our recording-glasses prototype uses a Seeed XIAO ESP32S3
 Sense, an external IMU, a push button, and a red LED. Our local server runs
 Mosquitto, Telegraf, InfluxDB, and Grafana on a laptop.
 
-## What we have built and tested
+## Final project submission: use this branch
+
+The final Group 18 implementation is on **`feature/sd-video-integrated-firmware`**.
+Reviewers should clone this branch rather than `main` to obtain the integrated
+recording and telemetry firmware:
+
+```sh
+git clone --branch feature/sd-video-integrated-firmware --single-branch https://github.com/Vishy003/CS244P-Recording-Glasses.git
+cd CS244P-Recording-Glasses
+git branch --show-current
+```
+
+The last command should print `feature/sd-video-integrated-firmware`.
+The final device build is **`xiao_glasses`**, using
+`firmware-xiao/src/glasses.cpp`. It combines button-controlled MJPEG AVI
+recording to microSD, the activity LED, IMU telemetry over MQTT/TLS, and
+recording preview snapshots.
+
+Start with [Integrated firmware: recording to microSD + IMU telemetry](#integrated-firmware-recording-to-microsd--imu-telemetry)
+and [Start the local server](#start-the-local-server) for setup instructions.
+The individual IMU, LED, camera, and RAM-capture environments documented below
+are earlier component tests; they are not the final integrated build.
+Private credentials and captured media are not included in the repository.
+
+## Earlier component validation
 
 | Component | What our code does | What we have checked |
 | --- | --- | --- |
@@ -50,6 +74,76 @@ error, the code keeps the LED on and reports the error.
 
 Disconnect power before changing wiring. Do not use D8/D9/D10 for the IMU if
 using the Sense board's microSD interface.
+
+## Integrated firmware: recording to microSD + IMU telemetry
+
+Environment: `xiao_glasses` (`firmware-xiao/src/glasses.cpp`). This combines the
+button, LED, camera, IMU, and network firmware into one build:
+
+- **Recording:** press D2 to start and press again to stop. Video is saved to the
+  Sense board's microSD card as `/recordings/REC_00001.avi`, `REC_00002.avi`, …
+  (640×480 MJPEG, about 10 fps, no audio). Recording stops automatically after
+  10 minutes or when the card is nearly full. Without a working FAT32 microSD card,
+  recording is refused and the camera never starts.
+- **Safety rules unchanged:** the LED turns on before camera initialization and
+  goes off only after the camera has stopped and the file is closed. A camera fault
+  keeps the LED on and locks out restarts. The microphone is never initialized.
+- **Power loss:** the files are flushed every second. On the next boot, an
+  interrupted recording is repaired and kept up to its last complete frame.
+- **IMU reliability:** after 3 failed reads, or if the sensor resets into sleep
+  mode, the firmware frees the I2C bus (clocking out a stuck sensor) and detects
+  the IMU again. Both D4/D5 orientations are tried. If no IMU answers, a one-time
+  I2C scan is printed.
+- **Telemetry:** with Wi-Fi configured (`prepare_firmware.py --xiao`), IMU samples
+  go to the telemetry topic with `recording`, `imu_read_errors`, and `imu_recoveries`
+  fields. Recording events (`recording_started`, `recording_stopped`,
+  `recording_refused`, `recording_recovered`) go to the events topic. Networking
+  runs on the second CPU core, so a slow MQTT connection never pauses recording.
+
+```sh
+pio run -d firmware-xiao -e xiao_glasses -t upload --upload-port <your-port>
+pio device monitor --port <your-port> --baud 115200
+```
+
+**Several Wi-Fi networks (home + phone hotspot):** list them in the ignored
+`.local/wifi.json`, then run `python scripts/prepare_firmware.py --xiao` and upload:
+
+```json
+{"networks": [{"ssid": "Home Wi-Fi", "password": "…", "mqtt_host": "192.168.0.18"},
+              {"ssid": "My Phone", "password": "…", "mqtt_host": ""}],
+ "server_mdns_name": "LAPTOP-NAME"}
+```
+
+The glasses join the strongest listed network in range and rescan every 20 s when
+disconnected. They try the network's `mqtt_host` first, then find the laptop by its
+Windows computer name over mDNS, so an empty `mqtt_host` works on a hotspot. The broker
+certificate is verified against the fixed name `group18-mqtt`, so a changed laptop IP
+needs no new firmware. **When the laptop changes network**, start Docker Desktop and run
+`python scripts/enable_private_lan.py` (no IP needed: it detects the current one).
+iPhone hotspots need **Maximize Compatibility** (2.4 GHz), and their names often use a
+curly apostrophe (’), which must match exactly.
+
+Type `LS` and press Enter in the serial monitor to list recordings on the card.
+Type `I2C` to rescan for the IMU and test the SDA/SCL wiring.
+
+**Preview snapshots:** about half a second into each recording, the glasses send
+one JPEG frame over the same authenticated MQTT/TLS connection (topic
+`grp18/devices/group18-glasses-01/snapshots/<recording-id>`). The `snapshots`
+service saves it to the Git-ignored `.local/snapshots/` folder and serves the
+newest one on this laptop only at http://localhost:8090/latest.jpg. Grafana's
+"Latest recording snapshot" panel shows it (reload the page for a newer one).
+Recordings shorter than about half a second send no snapshot. Under the consent
+plan, delete `.local/snapshots/` after grading. The full video stays on the SD card.
+
+**Retrieving a recording:** power off the glasses, move the microSD card to a
+laptop card reader, and copy the `recordings` folder. Then check the files:
+
+```sh
+python3 scripts/check_recording.py <card>/recordings
+```
+
+The `.avi` files play in VLC. Under the consent plan, keep media only on the SD
+card or the access-controlled project server, and delete it after grading.
 
 ## Build and run firmware
 

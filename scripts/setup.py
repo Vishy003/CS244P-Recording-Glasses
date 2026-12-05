@@ -84,7 +84,7 @@ def main():
                 '-addext', 'keyUsage=critical,keyCertSign,cRLSign')
         openssl('req', '-newkey', 'rsa:3072', '-nodes', '-keyout', str(broker/'server.key'),
                 '-out', str(ca/'server.csr'), '-subj', '/CN=mosquitto')
-        (ca/'server.ext').write_text('subjectAltName=DNS:localhost,DNS:mosquitto,IP:127.0.0.1\n'
+        (ca/'server.ext').write_text('subjectAltName=DNS:localhost,DNS:mosquitto,DNS:group18-mqtt,IP:127.0.0.1\n'
                                     'extendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n')
         openssl('x509', '-req', '-in', str(ca/'server.csr'), '-CA', str(broker/'ca.crt'),
                 '-CAkey', str(ca/'ca.key'), '-CAcreateserial', '-out', str(broker/'server.crt'),
@@ -115,11 +115,13 @@ max_packet_size 262144
 topic write grp18/devices/group18-glasses-01/telemetry
 topic write grp18/devices/group18-glasses-01/events
 topic write grp18/devices/group18-glasses-01/acks
+topic write grp18/devices/group18-glasses-01/snapshots/#
 topic read grp18/devices/group18-glasses-01/commands
 
 user ingest
 topic read grp18/devices/+/telemetry
 topic read grp18/devices/+/events
+topic read grp18/devices/+/snapshots/#
 
 user operator
 topic write grp18/devices/group18-glasses-01/commands
