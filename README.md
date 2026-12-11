@@ -4,19 +4,18 @@ Our recording-glasses prototype uses a Seeed XIAO ESP32S3
 Sense, an external IMU, a push button, and a red LED. Our local server runs
 Mosquitto, Telegraf, InfluxDB, and Grafana on a laptop.
 
-## Final project submission: use this branch
+## Final project submission
 
-The final Group 18 implementation is on **`feature/sd-video-integrated-firmware`**.
-Reviewers should clone this branch rather than `main` to obtain the integrated
-recording and telemetry firmware:
+The final integrated Group 18 implementation is on **`main`**. Clone it with:
 
 ```sh
-git clone --branch feature/sd-video-integrated-firmware --single-branch https://github.com/Vishy003/CS244P-Recording-Glasses.git
+git clone https://github.com/Vishy003/CS244P-Recording-Glasses.git
 cd CS244P-Recording-Glasses
 git branch --show-current
 ```
 
-The last command should print `feature/sd-video-integrated-firmware`.
+The last command should print `main`. The feature branch was merged into `main`.
+
 The final device build is **`xiao_glasses`**, using
 `firmware-xiao/src/glasses.cpp`. It combines button-controlled MJPEG AVI
 recording to microSD, the activity LED, IMU telemetry over MQTT/TLS, and
@@ -27,6 +26,16 @@ and [Start the local server](#start-the-local-server) for setup instructions.
 The individual IMU, LED, camera, and RAM-capture environments documented below
 are earlier component tests; they are not the final integrated build.
 Private credentials and captured media are not included in the repository.
+
+## Handoff documentation
+
+- [Architecture decision records](docs/architecture-decisions.md)
+- [Test plan and evidence requirements](docs/test-plan.md)
+- [Setup, operation and recovery runbook](docs/runbook.md)
+- [Bill of materials and cost basis](docs/bill-of-materials.md)
+
+Start with the runbook for the final integrated build. Test procedures are not
+claims of completed tests, and the BOM distinguishes estimates from verified costs.
 
 ## Earlier component validation
 
@@ -50,14 +59,14 @@ firmware never initializes the microphone. We turn the red LED on before camera
 initialization and keep it on until the camera has stopped.
 
 Our consent plan requires any retained project media to stay on SD or our
-access-controlled project server and be deleted after grading. Our current camera tests use RAM only and discard captured frames. On a camera startup or shutdown
+access-controlled project server and be deleted after grading. Earlier camera test variants use RAM only and discard frames. The final integrated firmware saves video to microSD and previews on the local server. On a camera startup or shutdown
 error, the code keeps the LED on and reports the error.
 
 ## Repository contents
 
 | Path | Purpose |
 | --- | --- |
-| `firmware-xiao/` | Actual project board: IMU, LED, and camera test variants |
+| `firmware-xiao/` | Final integrated `xiao_glasses` build and earlier component test variants |
 | `firmware/` | Earlier course-kit ESP32 connectivity experiment |
 | `compose.yaml`, `config/` | Mosquitto TLS, Telegraf, InfluxDB, and Grafana |
 | `scripts/` | Local setup, verification, private configuration, and USB monitor |
@@ -191,7 +200,7 @@ then run:
 ```sh
 python3 scripts/enable_private_lan.py <laptop-private-IP>
 python3 scripts/prepare_firmware.py --xiao
-pio run -d firmware-xiao -e xiao_esp32s3 -t upload --upload-port <your-port>
+pio run -d firmware-xiao -e xiao_glasses -t upload --upload-port <your-port>
 ```
 
 Both devices must be mutually reachable. Firmware validates the MQTT server
